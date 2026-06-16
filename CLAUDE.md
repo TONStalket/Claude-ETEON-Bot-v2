@@ -2,11 +2,11 @@
 
 Guidance for Claude Code (and humans) working in this repo.
 
-> **Reality check (2026-06-16):** This project is in **scaffolding stage**. No
-> bot code exists yet — the repo currently contains only this file, the README,
-> and local config (`.env`, `.gitignore`, `.env.example`). Everything in
-> "Planned Architecture" below is a design target, **not** an implemented
-> feature. The TODO list is the source of truth for what's left.
+> **Reality check (2026-06-16):** The **MVP is implemented**. All core modules
+> exist (`bot.py`, `config.py`, `db.py`, `claude_client.py`, `handlers/`), import
+> cleanly, and the DB/quota/subscription logic is smoke-tested. Not yet done:
+> conversation memory, daily-reset background job, tests, deployment. The bot has
+> **not** been run against the live Telegram/Anthropic APIs (placeholder secrets).
 
 ---
 
@@ -41,62 +41,60 @@ two paid subscription tiers billed in **Telegram Stars**.
 
 ## 3. Project Structure
 
-### Current (actual)
 ```
 Claude-ETEON-Bot-v2/
-├── CLAUDE.md          # this file
-├── README.md          # one-line title only
-├── .env               # placeholder secrets (git-ignored)
-├── .env.example       # template for required env vars
-└── .gitignore         # ignores .env, __pycache__, *.db, venv, etc.
-```
-
-### Planned (target layout — not yet created)
-```
-Claude-ETEON-Bot-v2/
-├── bot.py             # entrypoint: Dispatcher, router wiring, polling
-├── config.py          # load + validate env vars (BOT_TOKEN, ANTHROPIC_API_KEY)
-├── db.py              # aiosqlite: schema init + user/subscription queries
+├── bot.py             # entrypoint: Dispatcher, DI, router wiring, polling
+├── config.py          # env load/validate + tier→model map + plan/price table
+├── db.py              # aiosqlite Database class: schema, users, quota, subs
 ├── claude_client.py   # Anthropic SDK wrapper + tier→model routing
 ├── handlers/
-│   ├── commands.py    # /start, /help, /status, /upgrade
-│   ├── chat.py        # plain-message → Claude, with quota enforcement
-│   └── payments.py    # Stars invoice, pre_checkout_query, successful_payment
+│   ├── __init__.py
+│   ├── commands.py    # /start, /help, /status
+│   ├── chat.py        # plain text → quota check → Claude → reply (+ unsupported)
+│   └── payments.py    # /upgrade, plan buttons, Stars invoice + payment flow
 ├── requirements.txt
 ├── CLAUDE.md
 ├── README.md
-├── .env / .env.example / .gitignore
+├── .env               # placeholder secrets (git-ignored)
+├── .env.example       # template for required env vars
+└── .gitignore
 ```
+
+Dependencies (`db`, `claude`) are injected into handlers via aiogram workflow
+data (`dp["db"]`, `dp["claude"]`), so handlers just declare them as params.
 
 ---
 
 ## 4. Implemented Features (what works)
 
-**Nothing functional yet.** Done so far:
-- [x] Repo + branch initialized
-- [x] Secrets stored in `.env` (placeholders) and git-ignored
-- [x] `.env.example` template
-- [x] This documentation
-
-No runnable bot, no database, no API calls.
+- [x] Repo + branch + secrets (`.env` git-ignored, `.env.example`)
+- [x] `requirements.txt`, full module layout
+- [x] `config.py` — env validation, tier→model map, plan/price table
+- [x] `db.py` — SQLite schema, user create, free-tier daily quota (resets at UTC
+      midnight, lazy), subscription activation + lazy expiry downgrade
+- [x] `claude_client.py` — async Anthropic wrapper, tier→model routing, refusal
+      handling
+- [x] `/start`, `/help`, `/status` commands
+- [x] `/upgrade` → inline plan buttons → Stars invoice → `pre_checkout_query` →
+      `successful_payment` → tier activation
+- [x] Text chat: quota enforcement → Claude → reply (4096-char splitting),
+      friendly error handling, non-text fallback
+- [x] `bot.py` long-polling entrypoint with DI
+- [x] Smoke-tested: all modules import; quota/subscription/expiry logic verified
 
 ---
 
 ## 5. TODO (what's left to build)
 
-In dependency order:
-
-1. **`requirements.txt`** — pin aiogram 3.x, anthropic, aiosqlite, python-dotenv
-2. **`config.py`** — load/validate env vars, fail fast if missing
-3. **`db.py`** — schema + async helpers (see §6 for schema)
-4. **`claude_client.py`** — SDK wrapper, tier→model routing (§8), streaming
-5. **`handlers/commands.py`** — `/start`, `/help`, `/status`, `/upgrade`
-6. **`handlers/chat.py`** — message → quota check → Claude → reply
-7. **`handlers/payments.py`** — Stars flow (§7)
-8. **`bot.py`** — wire routers, start polling
-9. Daily quota reset (midnight UTC) + subscription-expiry checks
-10. Error handling (API errors, rate limits, refusals), logging
-11. Tests + deployment notes
+1. **Run against live APIs** — replace placeholder secrets, verify end-to-end on
+   real Telegram + Anthropic (not yet done).
+2. Conversation memory (currently each message is stateless / single-turn).
+3. Streaming responses for long answers.
+4. Optional background job for daily reset (today it's lazy per-request — fine
+   at this scale).
+5. Automated tests (pytest) + CI.
+6. Deployment (systemd / Docker), structured logging, metrics.
+7. Rate-limit/backoff tuning for the Anthropic API under load.
 
 ---
 
@@ -151,13 +149,13 @@ truth.
 
 ---
 
-## 9. How to Run Locally (once code exists)
+## 9. How to Run Locally
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt          # not created yet
-# ensure .env has real BOT_TOKEN and ANTHROPIC_API_KEY
-python bot.py                            # not created yet
+pip install -r requirements.txt
+# put real BOT_TOKEN and ANTHROPIC_API_KEY in .env (placeholders won't work)
+python bot.py
 ```
 
 The bot uses **long polling** (no webhook/public URL needed for dev).
