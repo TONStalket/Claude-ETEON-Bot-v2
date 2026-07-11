@@ -1,0 +1,16 @@
+{
+    "name": "Eteon.Client",
+    "rootNamespace": "Eteon.Client",
+    "references": [
+        "Eteon.Shared"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

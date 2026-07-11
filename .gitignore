@@ -1,0 +1,30 @@
+# .NET
+bin/
+obj/
+*.user
+
+# Данные сервера
+server/**/data/
+accounts.json
+
+# Unity — генерируемое редактором
+client/Library/
+client/Temp/
+client/Obj/
+client/Logs/
+client/UserSettings/
+client/Build/
+client/Builds/
+client/MemoryCaptures/
+client/*.csproj
+client/*.sln
+
+# IDE
+.vs/
+.idea/
+.vscode/
+*.swp
+
+# ОС
+.DS_Store
+Thumbs.db

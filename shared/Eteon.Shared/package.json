@@ -1,0 +1,7 @@
+{
+  "name": "com.eteon.shared",
+  "version": "0.1.0",
+  "displayName": "ETEON Shared Protocol",
+  "description": "Общий сетевой протокол ETEON RP: пакеты, framing, константы. Используется сервером и Unity-клиентом.",
+  "unity": "2022.3"
+}
