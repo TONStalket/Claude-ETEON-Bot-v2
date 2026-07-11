@@ -59,6 +59,7 @@ public sealed class TestClient : IDisposable
         throw new TimeoutException($"Не дождались пакета {id}");
     }
 
+    /// <summary>Ждёт дельта-снапшот, удовлетворяющий условию (по Updates).</summary>
     public WorldSnapshot WaitForSnapshotWhere(Func<WorldSnapshot, bool> predicate)
     {
         foreach (var packet in Pump())

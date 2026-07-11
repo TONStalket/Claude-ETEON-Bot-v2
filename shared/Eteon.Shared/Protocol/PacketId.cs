@@ -23,5 +23,8 @@ namespace Eteon.Shared.Protocol
         Pong = 70,
         ServerMessage = 71,
         Kick = 72,
+        JobStarted = 73,
+        JobCompleted = 74,
+        JobCancelled = 75,
     }
 }

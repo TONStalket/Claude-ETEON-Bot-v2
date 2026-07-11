@@ -25,6 +25,15 @@ public sealed class ClientSession
     /// <summary>null, пока клиент не залогинился.</summary>
     public PlayerEntity? Player { get; set; }
 
+    /// <summary>
+    /// Последнее состояние каждого видимого этим клиентом игрока —
+    /// база для дельта-снапшотов (interest management). Трогать только из тик-лупа.
+    /// </summary>
+    public readonly Dictionary<int, Eteon.Shared.Protocol.SnapshotEntry> VisibleStates = new();
+
+    /// <summary>Когда клиенту в последний раз уходил снапшот (для heartbeat).</summary>
+    public DateTime LastSnapshotUtc = DateTime.MinValue;
+
     public bool IsClosed => _closed;
 
     public ClientSession(long sessionId, TcpClient tcp)

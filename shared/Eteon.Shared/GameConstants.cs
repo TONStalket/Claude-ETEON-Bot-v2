@@ -6,7 +6,7 @@ namespace Eteon.Shared
     /// </summary>
     public static class GameConstants
     {
-        public const int ProtocolVersion = 1;
+        public const int ProtocolVersion = 2;
 
         public const int DefaultPort = 7777;
 
@@ -29,5 +29,14 @@ namespace Eteon.Shared
 
         public static readonly Vec3 SpawnPoint = new Vec3(0f, 1f, 0f);
         public const float SpawnRadius = 4f;
+
+        /// <summary>Радиус видимости: игрок получает снапшоты только тех, кто ближе.</summary>
+        public const float ViewRadius = 150f;
+
+        /// <summary>Если для клиента не было изменений — «пустой» снапшот-heartbeat не чаще этого интервала, сек.</summary>
+        public const float SnapshotHeartbeatSeconds = 1f;
+
+        /// <summary>Радиус, в котором заказ курьера считается доставленным, м.</summary>
+        public const float JobCompleteRadius = 4f;
     }
 }

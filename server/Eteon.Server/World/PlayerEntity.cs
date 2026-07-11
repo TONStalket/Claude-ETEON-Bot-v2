@@ -16,4 +16,7 @@ public sealed class PlayerEntity
 
     /// <summary>Момент последнего принятого стейта — для валидации скорости.</summary>
     public DateTime LastStateUtc = DateTime.UtcNow;
+
+    /// <summary>Активный заказ курьера; null — не работает.</summary>
+    public Jobs.CourierOrder? ActiveOrder;
 }

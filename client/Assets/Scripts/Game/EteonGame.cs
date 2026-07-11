@@ -86,6 +86,55 @@ namespace Eteon.Client.Game
                 HandleDisconnected();
                 _loginScreen.SetStatus($"Отключены: {reason}", isError: true);
             };
+            _net.OnJobStarted += job =>
+            {
+                ShowJobMarker(job.TargetPosition.ToUnity());
+                _hud.AddChatLine($"<color=#8fd3ff>Заказ: «{job.PointName}», оплата {job.Payout} ₽. Идите к синему столбу.</color>");
+            };
+            _net.OnJobCompleted += done =>
+            {
+                HideJobMarker();
+                _hud.SetMoney(done.NewBalance);
+                _hud.AddChatLine($"<color=#8ce99a>Доставлено! +{done.Payout} ₽</color>");
+            };
+            _net.OnJobCancelled += cancelled =>
+            {
+                HideJobMarker();
+                _hud.AddChatLine($"<color=#8fd3ff>{cancelled.Reason}</color>");
+            };
+        }
+
+        // ---------- Маркер доставки ----------
+
+        private GameObject _jobMarker;
+
+        private void ShowJobMarker(Vector3 position)
+        {
+            if (_jobMarker == null)
+            {
+                _jobMarker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                _jobMarker.name = "JobMarker";
+                Destroy(_jobMarker.GetComponent<Collider>());
+                _jobMarker.transform.localScale = new Vector3(2.5f, 20f, 2.5f);
+
+                var material = _jobMarker.GetComponent<Renderer>().material;
+                material.color = new Color(0.28f, 0.62f, 1f, 0.45f);
+                // Прозрачный режим стандартного шейдера.
+                material.SetFloat("_Mode", 3f);
+                material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                material.SetInt("_ZWrite", 0);
+                material.EnableKeyword("_ALPHABLEND_ON");
+                material.renderQueue = 3000;
+            }
+            _jobMarker.transform.position = new Vector3(position.x, 10f, position.z);
+            _jobMarker.SetActive(true);
+        }
+
+        private void HideJobMarker()
+        {
+            if (_jobMarker != null)
+                _jobMarker.SetActive(false);
         }
 
         // ---------- Логин ----------
@@ -181,10 +230,9 @@ namespace Eteon.Client.Game
 
         private void HandlePlayerJoined(PlayerJoined joined)
         {
+            // Только регистрация имени: аватар появится, когда игрок
+            // попадёт в зону видимости и придёт в дельта-снапшоте.
             _knownNames[joined.PlayerId] = joined.Username;
-            if (joined.PlayerId == _localPlayerId || _remotePlayers.ContainsKey(joined.PlayerId))
-                return;
-            SpawnRemote(joined.PlayerId, joined.Username, joined.Position.ToUnity(), joined.Yaw);
         }
 
         private void HandlePlayerLeft(PlayerLeft left)
@@ -199,9 +247,10 @@ namespace Eteon.Client.Game
 
         private void HandleSnapshot(WorldSnapshot snapshot)
         {
-            _hud.SetOnline(snapshot.Players.Count);
+            _hud.SetOnline(snapshot.TotalOnline);
 
-            foreach (var entry in snapshot.Players)
+            // Дельта: пришли только изменившиеся/новые в зоне видимости.
+            foreach (var entry in snapshot.Updates)
             {
                 if (entry.PlayerId == _localPlayerId)
                     continue;
@@ -212,6 +261,16 @@ namespace Eteon.Client.Game
                     remote = SpawnRemote(entry.PlayerId, name, entry.Position.ToUnity(), entry.Yaw);
                 }
                 remote.ApplySnapshot(entry.Position, entry.Yaw, entry.MoveState);
+            }
+
+            // Ушедшие из зоны видимости.
+            foreach (var removedId in snapshot.RemovedIds)
+            {
+                if (_remotePlayers.TryGetValue(removedId, out var remote))
+                {
+                    Destroy(remote.gameObject);
+                    _remotePlayers.Remove(removedId);
+                }
             }
         }
 

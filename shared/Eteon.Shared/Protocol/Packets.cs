@@ -168,22 +168,41 @@ namespace Eteon.Shared.Protocol
         public MoveState MoveState;
     }
 
+    /// <summary>
+    /// Дельта-снапшот, персональный для каждого клиента (interest management):
+    /// Updates — игроки в радиусе видимости, чьё состояние изменилось (или
+    /// впервые попали в зону); RemovedIds — игроки, ушедшие из зоны видимости.
+    /// Отсутствие игрока в Updates означает «не изменился», а не «исчез».
+    /// </summary>
     public struct WorldSnapshot
     {
         public uint ServerTick;
-        public List<SnapshotEntry> Players;
+        public ushort TotalOnline;
+        public List<SnapshotEntry> Updates;
+        public List<int> RemovedIds;
 
         public void Write(BinaryWriter w)
         {
             w.Write(ServerTick);
-            w.Write((ushort)(Players?.Count ?? 0));
-            if (Players == null) return;
-            foreach (var p in Players)
+            w.Write(TotalOnline);
+
+            w.Write((ushort)(Updates?.Count ?? 0));
+            if (Updates != null)
             {
-                w.Write(p.PlayerId);
-                w.Write(p.Position);
-                w.Write(p.Yaw);
-                w.Write((byte)p.MoveState);
+                foreach (var p in Updates)
+                {
+                    w.Write(p.PlayerId);
+                    w.Write(p.Position);
+                    w.Write(p.Yaw);
+                    w.Write((byte)p.MoveState);
+                }
+            }
+
+            w.Write((ushort)(RemovedIds?.Count ?? 0));
+            if (RemovedIds != null)
+            {
+                foreach (var id in RemovedIds)
+                    w.Write(id);
             }
         }
 
@@ -192,12 +211,15 @@ namespace Eteon.Shared.Protocol
             var snapshot = new WorldSnapshot
             {
                 ServerTick = r.ReadUInt32(),
-                Players = new List<SnapshotEntry>(),
+                TotalOnline = r.ReadUInt16(),
+                Updates = new List<SnapshotEntry>(),
+                RemovedIds = new List<int>(),
             };
-            int count = r.ReadUInt16();
-            for (int i = 0; i < count; i++)
+
+            int updateCount = r.ReadUInt16();
+            for (int i = 0; i < updateCount; i++)
             {
-                snapshot.Players.Add(new SnapshotEntry
+                snapshot.Updates.Add(new SnapshotEntry
                 {
                     PlayerId = r.ReadInt32(),
                     Position = r.ReadVec3(),
@@ -205,6 +227,11 @@ namespace Eteon.Shared.Protocol
                     MoveState = (MoveState)r.ReadByte(),
                 });
             }
+
+            int removedCount = r.ReadUInt16();
+            for (int i = 0; i < removedCount; i++)
+                snapshot.RemovedIds.Add(r.ReadInt32());
+
             return snapshot;
         }
     }
@@ -298,5 +325,55 @@ namespace Eteon.Shared.Protocol
         public void Write(BinaryWriter w) => w.Write(Reason ?? "");
 
         public static Kick Read(BinaryReader r) => new Kick { Reason = r.ReadString() };
+    }
+
+    // ---------- Работы ----------
+
+    public struct JobStarted
+    {
+        public Eteon.Shared.Vec3 TargetPosition;
+        public int Payout;
+        public string PointName;
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(TargetPosition);
+            w.Write(Payout);
+            w.Write(PointName ?? "");
+        }
+
+        public static JobStarted Read(BinaryReader r) => new JobStarted
+        {
+            TargetPosition = r.ReadVec3(),
+            Payout = r.ReadInt32(),
+            PointName = r.ReadString(),
+        };
+    }
+
+    public struct JobCompleted
+    {
+        public int Payout;
+        public int NewBalance;
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(Payout);
+            w.Write(NewBalance);
+        }
+
+        public static JobCompleted Read(BinaryReader r) => new JobCompleted
+        {
+            Payout = r.ReadInt32(),
+            NewBalance = r.ReadInt32(),
+        };
+    }
+
+    public struct JobCancelled
+    {
+        public string Reason;
+
+        public void Write(BinaryWriter w) => w.Write(Reason ?? "");
+
+        public static JobCancelled Read(BinaryReader r) => new JobCancelled { Reason = r.ReadString() };
     }
 }

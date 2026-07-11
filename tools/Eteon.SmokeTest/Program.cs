@@ -78,9 +78,9 @@ clientA.Send(PacketId.PlayerStateUpdate, w => new PlayerStateUpdate
 }.Write(w));
 
 var snapshot = clientB.WaitForSnapshotWhere(
-    s => s.Players.Any(p => p.PlayerId == loginA.PlayerId && Vec3.Distance(p.Position, targetPos) < 0.01f));
-Check(snapshot.Players.Count >= 2, "снапшот содержит обоих игроков");
-Check(true, "движение A дошло до B через снапшот");
+    s => s.Updates.Any(p => p.PlayerId == loginA.PlayerId && Vec3.Distance(p.Position, targetPos) < 0.01f));
+Check(snapshot.TotalOnline >= 2, "снапшот сообщает верный онлайн");
+Check(true, "движение A дошло до B через дельта-снапшот");
 
 // --- Валидация скорости (телепорт должен быть отклонён) ---
 clientA.Send(PacketId.PlayerStateUpdate, w => new PlayerStateUpdate
@@ -104,5 +104,50 @@ Check(moneyMsg.Text.Contains(GameConstants.StartingMoney.ToString()), "кома�
 clientA.Send(PacketId.Ping, w => new Ping { ClientTimeMs = 12345 }.Write(w));
 Check(clientA.WaitFor(PacketId.Pong, Pong.Read).ClientTimeMs == 12345, "ping/pong");
 
+// --- Работа «Курьер» ---
+var currentPos = targetPos; // серверная позиция A после принятого движения
+
+clientA.Send(PacketId.ChatSend, w => new ChatSend { Text = "/job stop" }.Write(w));
+Check(clientA.WaitFor(PacketId.ServerMessage, ServerMessage.Read).Text.Contains("не работаете"),
+    "/job stop без смены отклонён");
+
+clientA.Send(PacketId.ChatSend, w => new ChatSend { Text = "/job start" }.Write(w));
+var job = clientA.WaitFor(PacketId.JobStarted, JobStarted.Read);
+Check(job.Payout > 0 && job.PointName.Length > 0, "заказ курьера выдан");
+
+// Идём к точке доставки «пешком», не превышая серверный лимит скорости.
+WalkTo(clientA, ref currentPos, job.TargetPosition);
+
+var completed = clientA.WaitFor(PacketId.JobCompleted, JobCompleted.Read);
+Check(completed.Payout == job.Payout, "оплата совпадает с заказом");
+Check(completed.NewBalance == GameConstants.StartingMoney + job.Payout, "баланс увеличился на оплату");
+
+// Сервер сразу выдаёт следующий заказ; завершаем смену.
+var nextJob = clientA.WaitFor(PacketId.JobStarted, JobStarted.Read);
+Check(nextJob.PointName.Length > 0, "следующий заказ выдан автоматически");
+
+clientA.Send(PacketId.ChatSend, w => new ChatSend { Text = "/job stop" }.Write(w));
+clientA.WaitFor(PacketId.JobCancelled, JobCancelled.Read);
+Check(true, "смена завершена по /job stop");
+
 Console.WriteLine($"\nВсе проверки пройдены: {passed}");
 return 0;
+
+// Шагает к цели пакетами состояния, укладываясь в серверный лимит скорости.
+static void WalkTo(TestClient client, ref Vec3 position, Vec3 target)
+{
+    const float stepSize = 0.8f;
+    while (Vec3.Distance(position, target) > 2f)
+    {
+        var delta = target - position;
+        float distance = delta.Magnitude;
+        position += delta * (MathF.Min(stepSize, distance) / distance);
+
+        var pos = position;
+        client.Send(PacketId.PlayerStateUpdate, w => new PlayerStateUpdate
+        {
+            Position = pos, Yaw = 0f, MoveState = MoveState.Run
+        }.Write(w));
+        Thread.Sleep(60);
+    }
+}

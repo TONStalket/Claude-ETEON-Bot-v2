@@ -36,6 +36,9 @@ namespace Eteon.Client.Net
         public event Action<ServerMessage> OnServerMessage;
         public event Action<Pong> OnPong;
         public event Action<string> OnKicked;
+        public event Action<JobStarted> OnJobStarted;
+        public event Action<JobCompleted> OnJobCompleted;
+        public event Action<JobCancelled> OnJobCancelled;
 
         private volatile string _pendingConnectError;
         private volatile bool _pendingConnected;
@@ -125,6 +128,9 @@ namespace Eteon.Client.Net
                     case PacketId.ServerMessage: OnServerMessage?.Invoke(ServerMessage.Read(r)); break;
                     case PacketId.Pong: OnPong?.Invoke(Pong.Read(r)); break;
                     case PacketId.Kick: OnKicked?.Invoke(Kick.Read(r).Reason); break;
+                    case PacketId.JobStarted: OnJobStarted?.Invoke(JobStarted.Read(r)); break;
+                    case PacketId.JobCompleted: OnJobCompleted?.Invoke(JobCompleted.Read(r)); break;
+                    case PacketId.JobCancelled: OnJobCancelled?.Invoke(JobCancelled.Read(r)); break;
                 }
             }
         }

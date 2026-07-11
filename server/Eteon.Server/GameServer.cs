@@ -117,7 +117,8 @@ public sealed class GameServer
         }
 
         RemoveDeadSessions(sessions);
-        BroadcastSnapshot(sessions);
+        TickJobs(sessions);
+        SendSnapshots(sessions);
     }
 
     private void RemoveDeadSessions(ClientSession[] sessions)
@@ -143,35 +144,122 @@ public sealed class GameServer
         }
     }
 
-    private void BroadcastSnapshot(ClientSession[] sessions)
+    /// <summary>
+    /// Interest management + дельта-снапшоты. Каждому клиенту уходит свой
+    /// снапшот: только игроки в радиусе видимости и только те, чьё
+    /// состояние изменилось с прошлой отправки; отдельно — список ушедших
+    /// из зоны. Если изменений нет — раз в секунду heartbeat с онлайном.
+    /// Для ~200 игроков попарная проверка дистанций укладывается в тик;
+    /// при росте онлайна заменяется на пространственную сетку.
+    /// </summary>
+    private void SendSnapshots(ClientSession[] sessions)
     {
-        var snapshot = new WorldSnapshot
-        {
-            ServerTick = _tick,
-            Players = new List<SnapshotEntry>(),
-        };
+        var players = new List<(ClientSession Session, PlayerEntity Player)>();
         foreach (var session in sessions)
         {
-            if (session.Player is { } p)
-            {
-                snapshot.Players.Add(new SnapshotEntry
-                {
-                    PlayerId = p.Id,
-                    Position = p.Position,
-                    Yaw = p.Yaw,
-                    MoveState = p.MoveState,
-                });
-            }
+            if (!session.IsClosed && session.Player is { } p)
+                players.Add((session, p));
         }
-
-        if (snapshot.Players.Count == 0)
+        if (players.Count == 0)
             return;
 
-        var frame = PacketFraming.Build(PacketId.WorldSnapshot, snapshot.Write);
+        float viewRadiusSqr = GameConstants.ViewRadius * GameConstants.ViewRadius;
+        var now = DateTime.UtcNow;
+
+        foreach (var (session, self) in players)
+        {
+            List<SnapshotEntry>? updates = null;
+            List<int>? removed = null;
+
+            // Кто сейчас в зоне видимости.
+            var visibleNow = new HashSet<int>();
+            foreach (var (_, other) in players)
+            {
+                if (other.Id == self.Id) continue;
+                if ((other.Position - self.Position).SqrMagnitude > viewRadiusSqr) continue;
+
+                visibleNow.Add(other.Id);
+
+                // Шлём только новых в зоне или изменившихся.
+                if (session.VisibleStates.TryGetValue(other.Id, out var last) &&
+                    last.Position.Equals(other.Position) &&
+                    last.Yaw == other.Yaw &&
+                    last.MoveState == other.MoveState)
+                    continue;
+
+                var entry = new SnapshotEntry
+                {
+                    PlayerId = other.Id,
+                    Position = other.Position,
+                    Yaw = other.Yaw,
+                    MoveState = other.MoveState,
+                };
+                session.VisibleStates[other.Id] = entry;
+                (updates ??= new List<SnapshotEntry>()).Add(entry);
+            }
+
+            // Кто пропал из зоны (или вышел из игры).
+            foreach (var knownId in session.VisibleStates.Keys)
+            {
+                if (!visibleNow.Contains(knownId))
+                    (removed ??= new List<int>()).Add(knownId);
+            }
+            if (removed != null)
+            {
+                foreach (var id in removed)
+                    session.VisibleStates.Remove(id);
+            }
+
+            bool heartbeatDue = (now - session.LastSnapshotUtc).TotalSeconds >= GameConstants.SnapshotHeartbeatSeconds;
+            if (updates == null && removed == null && !heartbeatDue)
+                continue;
+
+            var snapshot = new WorldSnapshot
+            {
+                ServerTick = _tick,
+                TotalOnline = (ushort)players.Count,
+                Updates = updates ?? _emptyUpdates,
+                RemovedIds = removed ?? _emptyRemoved,
+            };
+            session.LastSnapshotUtc = now;
+            session.Send(PacketId.WorldSnapshot, snapshot.Write);
+        }
+    }
+
+    private static readonly List<SnapshotEntry> _emptyUpdates = new();
+    private static readonly List<int> _emptyRemoved = new();
+
+    /// <summary>Проверка доставки активных заказов курьера.</summary>
+    private void TickJobs(ClientSession[] sessions)
+    {
         foreach (var session in sessions)
         {
-            if (session.Player != null)
-                session.SendRaw(frame);
+            if (session.IsClosed || session.Player is not { ActiveOrder: { } order } player)
+                continue;
+            if (!Jobs.CourierService.IsDelivered(player, order))
+                continue;
+
+            player.Money += order.Payout;
+            player.ActiveOrder = null;
+            SaveMoney(player);
+
+            session.Send(PacketId.JobCompleted, w => new JobCompleted
+            {
+                Payout = order.Payout,
+                NewBalance = player.Money,
+            }.Write(w));
+
+            // Сразу следующий заказ — пока игрок сам не скажет /job stop.
+            var next = Jobs.CourierService.CreateOrder(player);
+            player.ActiveOrder = next;
+            session.Send(PacketId.JobStarted, w => new JobStarted
+            {
+                TargetPosition = next.Target,
+                Payout = next.Payout,
+                PointName = next.PointName,
+            }.Write(w));
+
+            Console.WriteLine($"[job] {player.Username} доставил заказ (+{order.Payout} ₽), следующий: {next.PointName}");
         }
     }
 
@@ -355,7 +443,10 @@ public sealed class GameServer
         switch (parts[0].ToLowerInvariant())
         {
             case "/help":
-                SendSystem(session, "Команды: /help, /players, /money");
+                SendSystem(session, "Команды: /help, /players, /money, /job start, /job stop");
+                break;
+            case "/job":
+                HandleJobCommand(session, player, parts.Length > 1 ? parts[1].ToLowerInvariant() : "");
                 break;
             case "/players":
                 int online;
@@ -367,6 +458,45 @@ public sealed class GameServer
                 break;
             default:
                 SendSystem(session, "Неизвестная команда. /help — список команд.");
+                break;
+        }
+    }
+
+    private void HandleJobCommand(ClientSession session, PlayerEntity player, string action)
+    {
+        switch (action)
+        {
+            case "start":
+                if (player.ActiveOrder != null)
+                {
+                    SendSystem(session, "Вы уже работаете. /job stop — закончить смену.");
+                    return;
+                }
+                var order = Jobs.CourierService.CreateOrder(player);
+                player.ActiveOrder = order;
+                session.Send(PacketId.JobStarted, w => new JobStarted
+                {
+                    TargetPosition = order.Target,
+                    Payout = order.Payout,
+                    PointName = order.PointName,
+                }.Write(w));
+                SendSystem(session, $"Заказ: доставка в точку «{order.PointName}», оплата {order.Payout} ₽.");
+                Console.WriteLine($"[job] {player.Username} взял заказ: {order.PointName} (+{order.Payout} ₽)");
+                break;
+
+            case "stop":
+                if (player.ActiveOrder == null)
+                {
+                    SendSystem(session, "Вы сейчас не работаете. /job start — начать.");
+                    return;
+                }
+                player.ActiveOrder = null;
+                session.Send(PacketId.JobCancelled, w => new JobCancelled { Reason = "Смена завершена." }.Write(w));
+                SendSystem(session, "Смена курьера завершена.");
+                break;
+
+            default:
+                SendSystem(session, "Использование: /job start — начать смену, /job stop — закончить.");
                 break;
         }
     }
