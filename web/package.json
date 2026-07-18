@@ -1,0 +1,18 @@
+{
+  "name": "neograd",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "NEOGRAD — оригинальная мобильная open-world RP игра (прототип). Clean-room, без ассетов сторонних IP.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "three": "^0.161.0"
+  },
+  "devDependencies": {
+    "vite": "^5.2.0"
+  }
+}
